@@ -1,0 +1,45 @@
+erDiagram
+    RUN ||--o{ MEASUREMENT_SESSION : "pre and post"
+    MEASUREMENT_SESSION ||--o{ TIRE_MEASUREMENT : "per corner"
+    MEASUREMENT_SESSION ||--o{ ALIGNMENT_MEASUREMENT : "per corner"
+    TEST ||--o{ DATA_FILE : "indexes"
+    RUN |o--o{ DATA_FILE : "optionally"
+    STATION ||--o{ STATION_ROLE : "needs"
+    STATION_ROLE ||--o{ STATION_ASSIGNMENT : "filled by"
+    PERSON ||--o{ STATION_ASSIGNMENT : "works"
+    TEST ||--o{ STATION_ASSIGNMENT : "staffs"
+    PERSON ||--o| DRIVER : "may be"
+
+    MEASUREMENT_SESSION { int session_id PK
+                          int run_id FK
+                          enum phase "pre | post"
+                          timestamptz measured_at }
+    TIRE_MEASUREMENT { int session_id PK
+                       enum corner PK
+                       numeric pressure_kpa
+                       numeric temp_outer_c
+                       numeric temp_center_c
+                       numeric temp_inner_c }
+    ALIGNMENT_MEASUREMENT { int session_id PK
+                            enum corner PK
+                            numeric camber_deg
+                            numeric toe_deg }
+    DATA_FILE { int file_id PK
+                int test_id FK
+                int run_id FK "same test"
+                enum kind
+                text storage_uri
+                bigint size_bytes
+                char sha256 UK
+                jsonb metadata }
+    STATION { smallint station_id PK
+              text name UK }
+    STATION_ROLE { smallint role_id PK
+                   smallint station_id FK
+                   text name }
+    STATION_ASSIGNMENT { int test_id PK
+                         smallint role_id PK
+                         int person_id PK
+                         text position_note }
+    DRIVER { int person_id PK
+             numeric weight_kg }

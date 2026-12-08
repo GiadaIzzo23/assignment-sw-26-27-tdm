@@ -1,0 +1,64 @@
+erDiagram
+    SEASON ||--o{ TEST_OBJECTIVE : "sets"
+    SEASON ||--o{ TEST : "contains"
+    VEHICLE ||--o{ TEST : "is tested in"
+    TRACK_LOCATION ||--o{ TEST : "hosts"
+    TRACK_LOCATION ||--o{ TRACK_LAYOUT : "offers"
+    TEST }o--o{ TEST_OBJECTIVE : "addresses"
+    TEST ||--o{ PLANNED_RUN : "plans"
+    TEST ||--o{ RUN : "executes"
+    PLANNED_RUN |o--o| RUN : "realised as"
+    RUN }o--o{ TEST_OBJECTIVE : "addresses"
+    TRACK_LAYOUT ||--o{ RUN : "driven on"
+    DRIVER ||--o{ RUN : "drives"
+    RUN ||--o{ LAP : "records"
+
+    SEASON { smallint season_id PK
+             text name UK
+             date start_date
+             date end_date }
+    TEST_OBJECTIVE { int objective_id PK
+                     smallint season_id FK
+                     text title
+                     smallint priority "1 = highest"
+                     smallint desired_repetitions }
+    TEST { int test_id PK
+           smallint season_id FK
+           smallint vehicle_id FK
+           smallint location_id FK
+           date test_date
+           enum status
+           text problems
+           text conclusions }
+    TRACK_LAYOUT { smallint layout_id PK
+                   smallint location_id FK
+                   enum activity "skidpad, endurance..."
+                   numeric lap_length_m "verified" }
+    PLANNED_RUN { int planned_run_id PK
+                  int test_id FK
+                  smallint seq
+                  int driver_id FK
+                  time planned_start
+                  int target_lap_time_ms
+                  smallint expected_laps
+                  numeric energy_limit_kwh
+                  int setup_id FK
+                  enum status "planned | cancelled" }
+    RUN { int run_id PK
+          int test_id FK
+          smallint vehicle_id FK "= test vehicle"
+          int planned_run_id FK "NULL = unplanned"
+          int driver_id FK
+          int setup_id FK
+          int tire_set_id FK
+          timestamptz started_at
+          numeric ambient_temp_c
+          numeric asphalt_temp_c
+          smallint expected_laps
+          text source "app | import" }
+    LAP { int run_id PK
+          smallint lap_number PK
+          int lap_time_ms
+          int penalty_ms
+          bool is_valid
+          int total_time_ms "generated" }

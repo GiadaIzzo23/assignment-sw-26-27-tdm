@@ -1,0 +1,41 @@
+erDiagram
+    VEHICLE ||--o{ SETUP_SNAPSHOT : "has"
+    SETUP_SNAPSHOT |o--o{ SETUP_SNAPSHOT : "derived from"
+    SETUP_SNAPSHOT ||--|{ SETUP_VALUE : "holds"
+    SETUP_PARAMETER ||--o{ SETUP_VALUE : "defines"
+    SETUP_SNAPSHOT ||--o{ RUN : "used by"
+    TIRE_COMPOUND ||--o{ TIRE_SET : "made of"
+    TIRE_SET ||--|{ TIRE : "one per corner"
+    TIRE_SET ||--o{ RUN : "fitted on"
+
+    SETUP_PARAMETER { smallint parameter_id PK
+                      text code UK "spring_rate, power_limit..."
+                      text category
+                      enum scope "vehicle | corner"
+                      text unit
+                      numeric min_value
+                      numeric max_value }
+    SETUP_SNAPSHOT { int snapshot_id PK
+                     smallint vehicle_id FK
+                     int parent_id FK "same vehicle"
+                     text name "set = reusable config"
+                     text reason "required if derived"
+                     timestamptz created_at }
+    SETUP_VALUE { int snapshot_id FK
+                  smallint parameter_id FK
+                  enum scope "copied from parameter"
+                  enum corner "NULL iff vehicle scope"
+                  numeric value }
+    TIRE_COMPOUND { smallint compound_id PK
+                    text manufacturer
+                    text name
+                    text condition "dry | wet" }
+    TIRE_SET { int tire_set_id PK
+               smallint compound_id FK
+               text label UK }
+    TIRE { text serial PK "no duplicates"
+           int tire_set_id FK
+           enum corner }
+    RUN { int run_id PK
+          int setup_id FK
+          int tire_set_id FK }

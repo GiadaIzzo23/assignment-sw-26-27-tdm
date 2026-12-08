@@ -1,45 +1,484 @@
-# Task 2 — Test Data Manager
+# Test Data Manager
 
-## 1. Introduction
-The **Test Data Manager (TDM)** is an application for collecting, organizing, visualizing and querying data generated during Formula Student testing activities.
+A historical database for Formula Student testing. It organises seasons, tests, planned and actual runs, laps, vehicle setups, tyres, pre/post-run measurements, log files and test-day stations, and answers cross-test questions such as:
 
-You are given below a description of the functionalities and the type of data that is required to be stored and queried. You are expected to identify the actual domain model and build a small functional application for it.
+> *All runs of the current season by driver X, on compound Y, with asphalt between 30 and 40 °C.*
 
----
-# 2. The interview
-We are looking to procure a new, centralized Test Data Management (TDM) system to replace our current workflow, which relies on heavily distributed and manually maintained spreadsheets. We need an engineering-grade historical database that allows our team to seamlessly retrieve and correlate testing data across seasons, vehicles, drivers, tracks, and physical measurements.
+The focus of this solution is the **database design**: integrity rules live in PostgreSQL (constraints, composite foreign keys, triggers, views), and the API and the frontend are thin layers on top of it.
 
-**Core Data Hierarchy and Season Management** The foundational hierarchy of the system must map data from the **Season** down to the **Test**, then to the **Run**, and finally to the individual **Lap**. The system must inherently support multiple seasons and multiple vehicle generations; it cannot be hard-coded to a single car or year.
+The original assignment brief is in [ASSIGNMENT.md](ASSIGNMENT.md).
 
-At the highest level, the system needs to digitize our yearly testing objectives (detailing what needs testing, priorities, and desired repetitions) and link them directly to the specific tests and runs where they are addressed. A "Test" must serve as a central hub for context, capturing the date, vehicle, track location, relevant objectives, status, problems encountered, and overall engineering conclusions.
+![Run search](docs/screenshots/run-search.png)
 
-**Planning vs. Actual Execution** A critical dependency in our workflow is the relationship between the _Planned Run Plan_ and the _Actual Test Execution_. Before a test, we map out expected runs, including target times, expected lap counts, battery charge/fuel limits, designated drivers, and expected vehicle control maps. During the test day, reality often deviates. The system must preserve both the plan and the actual execution, allowing us to easily determine which planned runs were modified or cancelled, which unexpected runs were added, and any discrepancies in driver, timing, or setup.
+## Contents
 
-**The "Run" and the Setup Story** The "Run" is the fundamental execution entity. It must capture track and environmental conditions (ambient/asphalt temperatures), driver assignments, and expected vs. completed laps.
+- [Quick start](#quick-start)
+- [Architecture](#architecture)
+- [Database design](#database-design)
+- [Design decisions](#design-decisions)
+- [Historical queries](#historical-queries)
+- [Importing legacy spreadsheets](#importing-legacy-spreadsheets)
+- [API](#api)
+- [Tests](#tests)
+- [Project structure](#project-structure)
+- [Limitations and next steps](#limitations-and-next-steps)
 
-Crucially, the system must allow engineers to reconstruct the complete **Setup Story** of the vehicle across these runs. For any run, we need to know exactly what setup was used, what changed compared to the previous run, when it changed, and why. This encompasses detailed suspension data (springs, dampers, ARB), static camber, toe settings, corner weights, shims, and control configurations (power limits, torque vectoring, RPM). We do not want a flat, excessively wide database table; the architecture must intelligently handle setup snapshots, parameter tracking, reusable configurations, and differentiate between whole-vehicle properties and individual corner (FL, FR, RL, RR) properties.
+## Quick start
 
-**Tires, Measurements, and Alignment** Tire management is highly dependent on run data. The system must track tire compounds and individual physical tire sets, allowing us to query historical runs based on the tires used. Furthermore, we require strict tracking of pre- and post-run measurements. This includes capturing tire temperatures across three zones (outer, center, inner) and pressures for all four corners. We also need to log physical vehicle alignment measurements (camber and toe) per corner. These measurements must be inextricably linked to their corresponding runs and setups to allow for accurate lap-time correlation.
+Requires Docker with Compose.
 
-**Laps, Mileage, and Tracks** Lap-time data must be stored at the individual lap level, capturing raw times, penalties, and automatically deriving the best lap for a given run without manual synchronization.
+```bash
+docker compose up --build
+```
 
-To support this, Track Locations and specific Track Layouts must be modelled as reusable entities containing verified track lengths and activity types (e.g., Skidpad, Endurance, Autocross). By combining these track lengths with lap data, the system must automatically calculate and track **Vehicle and Driver Mileage**. We expect the system to provide automated, cumulative distance totals per run, per test, per season, and for the entire lifespan of the vehicle or driver, completely eliminating manual mileage tallying.
+On start, the API container applies the database migrations, loads the seed data and imports a sample legacy spreadsheet. Then:
 
-**Telemetry, Logs, and Test-Day Logistics** While the TDM does not need to be a high-frequency time-series telemetry analyzer, it must act as our central index for telemetry and log files. The system must associate data files with their specific tests and runs, tracking file types, metadata, and storage locations to guarantee traceability. Additionally, the system should feature a reusable model for our test-day "Postazioni" (stations), allowing us to assign personnel and roles (e.g., telemetry desk, pit wall) to physical test locations.
+| What | URL |
+| --- | --- |
+| Web interface | http://localhost:8080 |
+| Interactive API documentation (Swagger) | http://localhost:8080/docs |
+| API | http://localhost:8080/api |
 
-**Technical, Querying, and Delivery Requirements** This must be built as a robust engineering system, not a simple CRUD application. We expect strict data integrity (foreign keys, validation to prevent impossible lap/distance values, prevention of duplicate tire IDs) and clearly defined, strictly documented engineering units (metric/SI) across the database.
+The seed data covers three seasons and three car generations: 19 tests (one still planned), 78 runs, 390 laps, 15 setup snapshots with the reasons for each change, 9 tyre sets, pre/post-run measurements and log files. The oldest season comes only from the imported spreadsheet, as it would in a real migration. The data is generated with a fixed random seed, so every installation shows the same history.
 
-The paramount reason for procuring this system is **Historical Querying**. Our engineers must be able to intuitively execute complex, multi-filter cross-test queries (e.g., "Show all runs from the current season by Driver X, on Tire Compound Y, within an asphalt temperature range of 30°C–40°C").
+Run the test suite inside the running stack:
 
-For the final delivery, we require:
-1. A fully functional backend API and a usable frontend interface to manage and visualize this data.
-2. Comprehensive documentation covering the system architecture and database design (ER/UML diagrams).
-3. A documented data-import strategy with an implemented tool to migrate our existing, messy historical spreadsheet data.
-4. A highly reproducible setup process (e.g., containerized, using automated database migrations) populated with realistic seed data that demonstrates the system's full capabilities out-of-the-box.
-5. Automated testing covering core mileage calculations, historical queries, and database constraints.
+```bash
+docker compose exec api python -m pytest
+```
 
----
-# 3. The objective
-Build a structured historical representation of the team's testing process that engineers can reliably use, query, compare and extend over multiple tests, vehicles and seasons.
+To start again from an empty database: `docker compose down -v`.
 
-Given that this is a large task, do as much as you can and don't worry if you are unable to model everything or have a complete functional application: we put focus on the design choices and the thoughts that were behind them.
+<details>
+<summary>Running without Docker</summary>
+
+```bash
+# PostgreSQL 16 with a database "tdm" owned by user "tdm" (password "tdm")
+cd backend
+python -m venv .venv && . .venv/bin/activate
+pip install -r requirements-dev.txt
+alembic upgrade head
+python -m seed.seed
+uvicorn app.main:app --reload          # http://localhost:8000/docs
+
+cd ../frontend
+npm install
+npm run dev                            # http://localhost:5173, proxies /api to :8000
+```
+
+`DATABASE_URL` overrides the connection string (default `postgresql://tdm:tdm@localhost:5432/tdm`).
+</details>
+
+## Architecture
+
+```mermaid
+flowchart LR
+    user([Engineer]) --> web[Frontend<br/>React + TypeScript<br/>served by nginx]
+    web -- "/api" --> api[Backend<br/>FastAPI]
+    api -- "SQL, one transaction per request" --> db[(PostgreSQL 16<br/>tables, constraints,<br/>views, triggers)]
+    migrate[Alembic migrations] --> db
+    importer[Spreadsheet importer] --> staging[(staging schema)] --> db
+```
+
+| Layer | Choice | Why |
+| --- | --- | --- |
+| Database | PostgreSQL 16 | CHECK constraints, composite foreign keys, generated columns, `UNIQUE NULLS NOT DISTINCT`, views, PL/pgSQL triggers and `jsonb` for open-ended metadata |
+| Migrations | Alembic, with plain SQL files | The schema is written and reviewed as SQL; Alembic orders and versions it |
+| Backend | Python, FastAPI, psycopg 3 | Typed request validation and automatic OpenAPI documentation. Queries are written in SQL, not generated by an ORM, because they rely on views and on PostgreSQL features |
+| Frontend | React, TypeScript, Vite | A small single-page app; filters are kept in the URL so a query can be bookmarked or shared |
+| Delivery | Docker Compose | One command starts the database, the API and the web server |
+
+## Database design
+
+The model has 29 tables in two schemas (`tdm` for the domain, `staging` for imports) and 8 views. It is shown in three diagrams, one per area. The complete DDL, with a comment on every non-obvious rule, is in [`backend/migrations/sql`](backend/migrations/sql).
+
+### 1. Seasons, tests, runs and laps
+
+```mermaid
+erDiagram
+    SEASON ||--o{ TEST_OBJECTIVE : "sets"
+    SEASON ||--o{ TEST : "contains"
+    VEHICLE ||--o{ TEST : "is tested in"
+    TRACK_LOCATION ||--o{ TEST : "hosts"
+    TRACK_LOCATION ||--o{ TRACK_LAYOUT : "offers"
+    TEST }o--o{ TEST_OBJECTIVE : "addresses"
+    TEST ||--o{ PLANNED_RUN : "plans"
+    TEST ||--o{ RUN : "executes"
+    PLANNED_RUN |o--o| RUN : "realised as"
+    RUN }o--o{ TEST_OBJECTIVE : "addresses"
+    TRACK_LAYOUT ||--o{ RUN : "driven on"
+    DRIVER ||--o{ RUN : "drives"
+    RUN ||--o{ LAP : "records"
+
+    SEASON { smallint season_id PK
+             text name UK
+             date start_date
+             date end_date }
+    TEST_OBJECTIVE { int objective_id PK
+                     smallint season_id FK
+                     text title
+                     smallint priority "1 = highest"
+                     smallint desired_repetitions }
+    TEST { int test_id PK
+           smallint season_id FK
+           smallint vehicle_id FK
+           smallint location_id FK
+           date test_date
+           enum status
+           text problems
+           text conclusions }
+    TRACK_LAYOUT { smallint layout_id PK
+                   smallint location_id FK
+                   enum activity "skidpad, endurance..."
+                   numeric lap_length_m "verified" }
+    PLANNED_RUN { int planned_run_id PK
+                  int test_id FK
+                  smallint seq
+                  int driver_id FK
+                  time planned_start
+                  int target_lap_time_ms
+                  smallint expected_laps
+                  numeric energy_limit_kwh
+                  int setup_id FK
+                  enum status "planned or cancelled" }
+    RUN { int run_id PK
+          int test_id FK
+          smallint vehicle_id FK "= test vehicle"
+          int planned_run_id FK "NULL = unplanned"
+          int driver_id FK
+          int setup_id FK
+          int tire_set_id FK
+          timestamptz started_at
+          numeric ambient_temp_c
+          numeric asphalt_temp_c
+          smallint expected_laps
+          text source "app or import" }
+    LAP { int run_id PK
+          smallint lap_number PK
+          int lap_time_ms
+          int penalty_ms
+          bool is_valid
+          int total_time_ms "generated" }
+```
+
+### 2. Setup story and tyres
+
+```mermaid
+erDiagram
+    VEHICLE ||--o{ SETUP_SNAPSHOT : "has"
+    SETUP_SNAPSHOT |o--o{ SETUP_SNAPSHOT : "derived from"
+    SETUP_SNAPSHOT ||--|{ SETUP_VALUE : "holds"
+    SETUP_PARAMETER ||--o{ SETUP_VALUE : "defines"
+    SETUP_SNAPSHOT ||--o{ RUN : "used by"
+    TIRE_COMPOUND ||--o{ TIRE_SET : "made of"
+    TIRE_SET ||--|{ TIRE : "one per corner"
+    TIRE_SET ||--o{ RUN : "fitted on"
+
+    SETUP_PARAMETER { smallint parameter_id PK
+                      text code UK "spring_rate, power_limit..."
+                      text category
+                      enum scope "vehicle or corner"
+                      text unit
+                      numeric min_value
+                      numeric max_value }
+    SETUP_SNAPSHOT { int snapshot_id PK
+                     smallint vehicle_id FK
+                     int parent_id FK "same vehicle"
+                     text name "set = reusable config"
+                     text reason "required if derived"
+                     timestamptz created_at }
+    SETUP_VALUE { int snapshot_id FK
+                  smallint parameter_id FK
+                  enum scope "copied from parameter"
+                  enum corner "NULL iff vehicle scope"
+                  numeric value }
+    TIRE_COMPOUND { smallint compound_id PK
+                    text manufacturer
+                    text name
+                    text condition "dry or wet" }
+    TIRE_SET { int tire_set_id PK
+               smallint compound_id FK
+               text label UK }
+    TIRE { text serial PK "no duplicates"
+           int tire_set_id FK
+           enum corner }
+    RUN { int run_id PK
+          int setup_id FK
+          int tire_set_id FK }
+```
+
+### 3. Measurements, log files and stations
+
+```mermaid
+erDiagram
+    RUN ||--o{ MEASUREMENT_SESSION : "pre and post"
+    MEASUREMENT_SESSION ||--o{ TIRE_MEASUREMENT : "per corner"
+    MEASUREMENT_SESSION ||--o{ ALIGNMENT_MEASUREMENT : "per corner"
+    TEST ||--o{ DATA_FILE : "indexes"
+    RUN |o--o{ DATA_FILE : "optionally"
+    STATION ||--o{ STATION_ROLE : "needs"
+    STATION_ROLE ||--o{ STATION_ASSIGNMENT : "filled by"
+    PERSON ||--o{ STATION_ASSIGNMENT : "works"
+    TEST ||--o{ STATION_ASSIGNMENT : "staffs"
+    PERSON ||--o| DRIVER : "may be"
+
+    MEASUREMENT_SESSION { int session_id PK
+                          int run_id FK
+                          enum phase "pre or post"
+                          timestamptz measured_at }
+    TIRE_MEASUREMENT { int session_id PK
+                       enum corner PK
+                       numeric pressure_kpa
+                       numeric temp_outer_c
+                       numeric temp_center_c
+                       numeric temp_inner_c }
+    ALIGNMENT_MEASUREMENT { int session_id PK
+                            enum corner PK
+                            numeric camber_deg
+                            numeric toe_deg }
+    DATA_FILE { int file_id PK
+                int test_id FK
+                int run_id FK "same test"
+                enum kind
+                text storage_uri
+                bigint size_bytes
+                char sha256 UK
+                jsonb metadata }
+    STATION { smallint station_id PK
+              text name UK }
+    STATION_ROLE { smallint role_id PK
+                   smallint station_id FK
+                   text name }
+    STATION_ASSIGNMENT { int test_id PK
+                         smallint role_id PK
+                         int person_id PK
+                         text position_note }
+    DRIVER { int person_id PK
+             numeric weight_kg }
+```
+
+The same diagrams are available as images in [`docs/`](docs).
+
+### Derived data (views)
+
+| View | Purpose |
+| --- | --- |
+| `run_distance` | Laps completed and distance of each run: laps × verified layout length |
+| `vehicle_mileage`, `driver_mileage` | Cumulative distance per vehicle (lifetime) and per driver and season |
+| `best_lap` | Fastest valid lap of each run, penalties included |
+| `plan_vs_actual` | Each planned or actual run classified as *as planned*, *modified*, *cancelled*, *not executed*, *unplanned* or *imported* |
+| `setup_change` | For every run, the parameters that differ from the previous run of the same vehicle, with old value, new value, reason and time |
+| `run_summary` | One row per run with every attribute the historical search filters on |
+| `objective_coverage` | Completed runs per seasonal objective, against the desired repetitions |
+
+### Units
+
+Every physical quantity is stored in a documented unit, and the unit is part of the column name so it cannot be misread:
+
+| Suffix | Unit | Example |
+| --- | --- | --- |
+| `_ms` | millisecond | `lap_time_ms`, `penalty_ms` |
+| `_m` | metre | `lap_length_m` |
+| `_c` | degree Celsius | `asphalt_temp_c`, `temp_inner_c` |
+| `_kpa` | kilopascal | `pressure_kpa` |
+| `_deg` | degree | `camber_deg`, `toe_deg` |
+| `_kg`, `_kwh` | kilogram, kilowatt-hour | `weight_kg`, `energy_limit_kwh` |
+
+Setup parameters carry their unit in the catalogue (`setup_parameter.unit`), together with the allowed range. Times are integers in milliseconds to avoid floating-point rounding; timestamps are `timestamptz`.
+
+## Design decisions
+
+### 1. The database enforces the rules
+
+The brief asks for "a robust engineering system, not a simple CRUD application". Rules that protect the history are therefore enforced by PostgreSQL, so they hold whatever client writes the data: the API, the importer or a manual SQL session. The API only translates violations into readable HTTP errors (`409` for duplicates, `422` for invalid values), with the name of the violated constraint.
+
+### 2. Cross-entity consistency with composite foreign keys
+
+Several relations must agree with each other, and simple foreign keys cannot express that. For example, a run must use a setup *of the same vehicle* as its test. The run stores `vehicle_id` (copied from the test by the API) and has three composite foreign keys:
+
+```sql
+FOREIGN KEY (test_id, vehicle_id)        REFERENCES test (test_id, vehicle_id),
+FOREIGN KEY (planned_run_id, test_id)    REFERENCES planned_run (planned_run_id, test_id),
+FOREIGN KEY (setup_id, vehicle_id)       REFERENCES setup_snapshot (snapshot_id, vehicle_id)
+```
+
+The same technique guarantees that a log file linked to a run belongs to the same test, and that a setup can only derive from a setup of the same car. Composite keys were preferred to triggers because they are declarative, checked by the planner and visible in the diagram.
+
+### 3. Plan and execution are separate entities
+
+`planned_run` and `run` are two tables rather than one table with a status, because a plan and its execution have different attributes and either can exist without the other. A run points to the plan it realises (`UNIQUE`, so a plan is realised at most once). The `plan_vs_actual` view uses a `FULL JOIN` to list both sides, and classifies a pair as *modified* when driver, layout, setup or expected laps differ. Nothing is overwritten, so the original plan is always preserved.
+
+### 4. Setup story: parameter catalogue and immutable snapshots
+
+The brief rules out a wide table. These are the alternatives I considered:
+
+| Option | Advantages | Problems |
+| --- | --- | --- |
+| Wide table, one column per parameter | Simple queries | Excluded by the brief; a schema migration for every new parameter; vehicle and corner values mixed |
+| Pure entity–attribute–value | Fully flexible | No types, no units, no ranges, no integrity |
+| `jsonb` document per setup | Flexible, one row per setup | Values cannot have foreign keys or per-parameter ranges; diffs and filters are harder to index |
+| **Parameter catalogue + snapshot values** (chosen) | New parameters need no migration; every value is typed, has a unit and a range, and is vehicle- or corner-level by rule | Reading a full setup needs a pivot, done in the API or the UI |
+
+How it works:
+
+- **`setup_parameter`** is the catalogue: code, category, unit, allowed range and **scope** (`vehicle` or `corner`).
+- **`setup_value`** stores one value per parameter and corner. It copies the parameter's scope through the composite foreign key `(parameter_id, scope)`, and `CHECK ((scope = 'vehicle') = (corner IS NULL))` makes a corner mandatory for corner parameters and forbidden for vehicle parameters. Spring rate FL is therefore valid, while "power limit FL" is rejected by the database.
+- **`setup_snapshot`** is a complete, **immutable** setup. To change something, a new snapshot is created from its parent (copy-on-write, `POST /api/setups` with only the changed values), and the `reason` becomes mandatory. A trigger forbids editing a snapshot once a run has used it, so history cannot be rewritten.
+- A snapshot with a **name** is a **reusable configuration** ("Endurance baseline").
+- **`setup_change`** compares each run's snapshot with the previous run of the same vehicle, which answers "what changed, when and why" without storing any diff.
+
+### 5. Derived values are views, not columns
+
+Distance, mileage, best lap and plan outcomes are computed from the facts (laps, layout lengths, plans), never stored. This removes the synchronisation problem described in the brief: adding a lap updates every total immediately, and there is no stored total that can disagree with the laps. Every lap counts towards mileage, including out-laps and invalid laps, because the car and the driver covered that distance; only valid laps count towards the best lap. If the volume grew, the same views could become materialised views refreshed after each test, without changing the API.
+
+### 6. Tyres and measurements
+
+Compound, tyre set and individual tyre are three entities. The tyre's serial number is its primary key, so the same physical tyre cannot be registered twice, and `UNIQUE (tire_set_id, corner)` allows one tyre per corner. A run references the set it used, so runs can be filtered by set or compound, and the mileage of every set is derived like vehicle mileage.
+
+Measurements are grouped in a `measurement_session` (one *pre* and one *post* per run) with one row per corner for tyres (three temperature zones and pressure) and for alignment (camber and toe). A row per corner, instead of twelve columns, keeps the per-corner model consistent with the setup and makes "average outer-zone temperature on the front-left" a simple query.
+
+### 7. Log files are indexed, not stored
+
+The TDM is not a time-series store. `data_file` records the type, location (`storage_uri`), size, recording time and a SHA-256 hash (`UNIQUE`, so the same file is never indexed twice). Logger-specific metadata such as sample rate and channel count goes into `jsonb`: it is the only place where the structure is genuinely open-ended.
+
+### 8. Reusable stations
+
+`station` and `station_role` describe the test-day organisation once ("Telemetry desk" needs a "Data engineer"); `station_assignment` assigns people to roles for each test.
+
+### 9. Simplifications
+
+- **One driver per run.** A driver change in an endurance simulation is recorded as two consecutive runs. Stints within a run could be added later as a `run_stint` table without changing the rest of the model.
+- **People** are a single `person` table; a driver is a person with a driver profile (weight, needed for corner weights).
+- The domain uses English identifiers and SI units, while the importer accepts the Italian headers of the old sheets.
+
+## Historical queries
+
+`GET /api/runs` combines any number of optional filters with `AND`:
+
+| Filter | Parameters |
+| --- | --- |
+| Context | `season_id`, `vehicle_id`, `driver_id`, `location_id`, `layout_id`, `activity`, `objective_id`, `date_from`, `date_to` |
+| Tyres | `compound_id`, `tire_set_id` |
+| Conditions | `asphalt_min_c`, `asphalt_max_c`, `ambient_min_c`, `ambient_max_c` |
+| Performance | `best_lap_max_ms` |
+| Setup | `param` (parameter code), `param_corner`, `param_min`, `param_max` |
+| Order | `sort` (`started_at`, `best_lap_ms`, `asphalt_temp_c`, `ambient_temp_c`, `distance_m`), `desc` |
+
+The example from the brief:
+
+```http
+GET /api/runs?season_id=3&driver_id=4&compound_id=1&asphalt_min_c=30&asphalt_max_c=40
+```
+
+A setup-based question, "every endurance run with the rear anti-roll bar at 70 N/mm or more, fastest first":
+
+```http
+GET /api/runs?param=arb_rear&param_min=70&layout_id=1&sort=best_lap_ms&desc=false
+```
+
+Corner parameters add `param_corner`, for example `param=static_camber&param_corner=FL&param_max=-2.2`.
+
+The query is assembled with `psycopg.sql`: every value is a bound parameter and the sort column comes from a whitelist, so filters cannot inject SQL.
+
+In the web interface, the same filters are on the **Run search** page and are kept in the URL.
+
+| Test day: plan vs. execution | Run: laps, tyre temperatures, setup and changes |
+| --- | --- |
+| ![Test detail](docs/screenshots/test-detail.png) | ![Run detail](docs/screenshots/run-detail.png) |
+| **Setup story of a vehicle** | **Mileage** |
+| ![Setup story](docs/screenshots/setup-story.png) | ![Mileage](docs/screenshots/mileage.png) |
+
+## Importing legacy spreadsheets
+
+The team's history lives in hand-kept spreadsheets. [`backend/importer/import_sheet.py`](backend/importer/import_sheet.py) migrates them.
+
+```bash
+docker compose exec api python -m importer.import_sheet path/to/sheet.xlsx --dry-run
+docker compose exec api python -m importer.import_sheet path/to/sheet.xlsx
+```
+
+**Strategy**
+
+1. **Extract.** Every row is stored verbatim (`jsonb`) in `staging.import_row`, so the original data is never lost and every imported run can be traced back to its sheet row.
+2. **Normalise.** Header variants (`Pilota`, `Driver`), title rows above the header, date formats (`12/10/2024`, `2024-10-12`, `9.3.2025`, Excel dates), decimal commas, units typed in cells (`18°C`), lap lists (`1:09.85; 1:09,42+2; 1:12.40*`, where `+2` is a 2 s penalty and `*` an invalid lap) and tyre-set labels (`S1`, `s-02` → `S-01`, `S-02`).
+3. **Resolve names.** Drivers, vehicles and layouts are matched by exact name, then through an `alias` table ("G. Neri", "Sara", "endu"), then by an unambiguous surname. The importer never guesses between two candidates.
+4. **Validate.** Unknown entities, impossible dates and lap times, and suspicious data (asphalt colder than air, usually swapped columns) reject the row with a readable reason.
+5. **Load.** Each valid row becomes a run with its laps, inside a savepoint: if the database still rejects it, only that row fails. Imported runs are marked `source = 'import'`; their setup, not recorded in the sheets, points to a per-vehicle "Legacy import (setup unknown)" snapshot.
+6. **Report.** Totals and the reason for every rejected row; `--dry-run` validates without saving.
+
+Re-running is safe: a file with the same hash is refused, and a row whose content was already loaded (from any file) is reported as a duplicate.
+
+The sample [`legacy_2024_25.xlsx`](backend/importer/samples/legacy_2024_25.xlsx), built by [`make_sample.py`](backend/importer/samples/make_sample.py), contains these problems on purpose. It is imported on the first start:
+
+```text
+legacy_2024_25.xlsx: 10 loaded, 1 duplicates, 5 rejected
+  row   7 duplicate already imported
+  row  12 rejected  unknown driver 'Zeno'
+  row  13 rejected  impossible lap time 400 ms
+  row  15 rejected  asphalt 15.0 C colder than air 30.0 C: columns probably swapped
+  row  17 rejected  unknown tyre set 'S-12'
+  row  21 rejected  unreadable date '31/04/2025'
+```
+
+## API
+
+Full, interactive documentation is generated by FastAPI at `/docs`. Main endpoints:
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/runs` | Historical multi-filter search |
+| GET | `/api/runs/{id}` | Run with laps, setup, setup changes, measurements, files, objectives |
+| POST | `/api/runs/{id}/laps` | Add laps; returns the updated distance and best lap |
+| POST | `/api/runs/{id}/measurements` | Pre- or post-run tyre and alignment measurements |
+| GET, POST | `/api/tests` | List with distance per test, create a test with its objectives |
+| GET, PATCH | `/api/tests/{id}` | Test hub: objectives, plan vs. execution, runs, stations, files |
+| POST | `/api/tests/{id}/planned-runs` | Plan a run |
+| POST | `/api/tests/{id}/planned-runs/{pid}/cancel` | Cancel a planned run |
+| POST | `/api/tests/{id}/runs` | Record an executed run (planned or not) |
+| POST | `/api/tests/{id}/files` | Index a log file |
+| POST | `/api/setups` | New setup snapshot, optionally derived from a parent |
+| GET | `/api/setups/{a}/diff/{b}` | Differences between two setups |
+| GET | `/api/vehicles/{id}/setup-story` | Every run of a vehicle with what changed and why |
+| GET | `/api/mileage/{vehicles,drivers}?per=run,test,season,lifetime` | Cumulative distance |
+| GET | `/api/seasons/{id}/objectives` | Objectives and their coverage |
+| GET | `/api/seasons`, `/vehicles`, `/drivers`, `/locations`, `/tire-compounds`, `/tire-sets`, `/setup-parameters`, `/stations` | Reference data |
+
+## Tests
+
+73 automated tests with pytest run against a real, freshly migrated PostgreSQL database that holds a small hand-made dataset whose expected results are known exactly.
+
+| File | What it proves |
+| --- | --- |
+| [`test_constraints.py`](backend/tests/test_constraints.py) | The database refuses impossible lap times, lengths, temperatures and pressures, duplicate tyre serials and files, a setup of another vehicle, a plan of another test, a corner on a vehicle parameter, edits to a used setup |
+| [`test_mileage.py`](backend/tests/test_mileage.py) | Distance per run, test, season and lifetime for vehicles and drivers; totals follow new laps with no synchronisation; best lap ignores invalid laps and includes penalties |
+| [`test_queries.py`](backend/tests/test_queries.py) | The example query from the brief, temperature ranges, setup-parameter filters, sorting, refusal of an unknown sort column, plan vs. execution, setup story, copy-on-write setups, a full run lifecycle through the API |
+| [`test_importer.py`](backend/tests/test_importer.py) | Parsing of dates, temperatures, lap lists and labels; rejection reasons; idempotent re-imports |
+
+## Project structure
+
+```text
+backend/
+  app/                 FastAPI application (routers, request models, DB access)
+  migrations/          Alembic revisions and the SQL they apply
+    sql/0001_schema.sql    domain schema, constraints, views, trigger
+    sql/0002_import.sql    staging schema, aliases, run.source
+  seed/seed.py         deterministic seed data
+  importer/            legacy spreadsheet importer and the sample sheet
+  tests/               pytest suite
+frontend/              React + TypeScript single-page app, served by nginx
+docs/                  ER diagrams (Mermaid sources and images), screenshots
+docker-compose.yml
+```
+
+## Limitations and next steps
+
+- **Authentication and roles** (who may edit a closed test) are not implemented.
+- **Driver stints** within a run, as described in the simplifications.
+- **Materialised views** for mileage if the history grows to many seasons of laps.
+- **Import of setup sheets**, so that legacy runs get their real setup instead of the placeholder.
+- **Editing in the UI**: the frontend focuses on querying and reading; data entry is done through the API, whose documentation at `/docs` allows trying every endpoint.
+- **Comparison views** in the UI, such as two runs side by side or lap time against asphalt temperature.
+
+## Author
+
+Giada Izzo ([@GiadaIzzo23](https://github.com/GiadaIzzo23))
