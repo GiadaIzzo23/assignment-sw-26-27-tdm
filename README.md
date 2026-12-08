@@ -37,7 +37,7 @@ On start, the API container applies the database migrations, loads the seed data
 | --- | --- |
 | Web interface | http://localhost:8080 |
 | Interactive API documentation (Swagger) | http://localhost:8080/docs |
-| API | http://localhost:8080/api |
+| API (example: all runs) | http://localhost:8080/api/runs |
 
 The seed data covers three seasons and three car generations: 19 tests (one still planned), 78 runs, 390 laps, 15 setup snapshots with the reasons for each change, 9 tyre sets, pre/post-run measurements and log files. The oldest season comes only from the imported spreadsheet, as it would in a real migration. The data is generated with a fixed random seed, so every installation shows the same history.
 
